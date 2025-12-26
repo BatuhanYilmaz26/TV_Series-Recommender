@@ -37,11 +37,18 @@ with open("./Data/tv_titles.json", "r+", encoding="utf-8") as f:
     tv_titles = json.load(f)
 
 youtube_api_key = os.environ.get("tv_rec_youtube_api")
-youtube = build("youtube", "v3", developerKey=youtube_api_key)
+if youtube_api_key:
+    youtube = build("youtube", "v3", developerKey=youtube_api_key)
+else:
+    youtube = None
+    st.warning("YouTube API key not found. Trailers will not be displayed. To enable trailers, set the 'tv_rec_youtube_api' environment variable.")
 
 def poster_fetcher(imdb_link):
     # Display the poster
-    url_data = requests.get(imdb_link).text
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
+    }
+    url_data = requests.get(imdb_link, headers=headers).text
     s_data = BeautifulSoup(url_data, "html.parser")
     imdb_dp = s_data.find("meta", property="og:image")
     poster_link = imdb_dp.attrs["content"]
@@ -53,21 +60,48 @@ def poster_fetcher(imdb_link):
 
 def get_tv_info(imdb_link):
     # Display the information the tv series
-    url_data = requests.get(imdb_link).text
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
+    }
+    url_data = requests.get(imdb_link, headers=headers).text
     s_data = BeautifulSoup(url_data, "html.parser")
     imdb_content = s_data.find("meta", property="og:description")
-    tv_description = imdb_content.attrs["content"]
-    tv_description = str(tv_description).split(".")
-    tv_director = tv_description[0]
+    if imdb_content:
+        tv_description_str = imdb_content.attrs["content"]
+    else:
+        tv_description_str = "N/A. N/A" # Fallback
+
+    parts = str(tv_description_str).split(".")
+    tv_director = parts[0]
+    if len(parts) > 1:
+        tv_cast = str(parts[1]).replace("With", "Cast: ").strip()
+    else:
+        tv_cast = "Cast: N/A"
+        
     tv_title = s_data.find("meta", property="og:title")
-    tv_title = tv_title.attrs["content"]
-    tv_year = tv_title.split("(")[1].split(")")[0]
-    tv_cast = str(tv_description[1]).replace("With", "Cast: ").strip()
-    tv_story = "Plot Summary: " + s_data.find("span", {"data-testid": "plot-xl"}).text + "."
+    if tv_title:
+        tv_title_content = tv_title.attrs["content"]
+        try:
+            tv_year = tv_title_content.split("(")[1].split(")")[0]
+        except IndexError:
+            tv_year = "N/A"
+    else:
+        tv_year = "N/A"
+
+    plot_element = s_data.find("span", {"data-testid": "plot-xl"})
+    if plot_element:
+        tv_story = "Plot Summary: " + plot_element.text + "."
+    else:
+        tv_story = "Plot Summary: N/A"
+        
     #get rating from span class="sc-7ab21ed2-1 jGRxWM"
     # rating = s_data.find("span", {"class": "sc-7ab21ed2-1 jGRxWM"}).text
     # get  total votes from div class = "sc-7ab21ed2-3 dPVcnq"
-    rating = s_data.find("div", {"class": "sc-7ab21ed2-3 dPVcnq"}).text 
+    rating_element = s_data.find("div", {"class": "sc-7ab21ed2-3 dPVcnq"})
+    if rating_element:
+        rating = rating_element.text
+    else:
+        rating = "N/A" 
     
 
 
@@ -75,7 +109,7 @@ def get_tv_info(imdb_link):
     if imdb_link in df["IMDB_Link"].values:
         tv_genres = df.loc[df["IMDB_Link"] == imdb_link, "Genres"].values[0]
     else:
-       tv_genres = "Not Found"
+        tv_genres = "Not Found"
     
     # get runtime from df if imdb_link are matching
     if imdb_link in df["IMDB_Link"].values:
@@ -83,10 +117,13 @@ def get_tv_info(imdb_link):
     else:
         tv_runtime = "Not Found"
     
-    request = youtube.search().list(part="snippet", channelType="any", maxResults=1, q=f"{tv_title} Official Trailer")
-    response = request.execute()
-    trailer_link = [f"https://www.youtube.com/watch?v={video['id']['videoId']}" \
-    for video in response['items']]
+    if youtube:
+        request = youtube.search().list(part="snippet", channelType="any", maxResults=1, q=f"{tv_title} Official Trailer")
+        response = request.execute()
+        trailer_link = [f"https://www.youtube.com/watch?v={video['id']['videoId']}" \
+        for video in response['items']]
+    else:
+        trailer_link = [None]
 
     tv_rating = "Total Rating count: " + rating
     return tv_director, tv_cast, tv_story, tv_rating, tv_year, trailer_link, tv_genres, tv_runtime
@@ -140,7 +177,10 @@ def run_recommender():
                     st.markdown(f"**{total_rating}**")
                     st.markdown(f"**IMDB Rating: {str(ratings)} ⭐**")
                 with col4:
-                    st.video(trailer_link[0])
+                    if trailer_link[0]:
+                        st.video(trailer_link[0])
+                    else:
+                        st.info("Trailer not available (API key missing)")
 
     elif category_option == category[2]:
         select_genre = st.multiselect("Please select a genre:", genres)
@@ -167,6 +207,9 @@ def run_recommender():
                         st.markdown(f"**{total_rating}**")
                         st.markdown(f"**IMDB Rating: {str(ratings)} ⭐**")
                     with col6:
-                        st.video(trailer_link[0])
+                        if trailer_link[0]:
+                            st.video(trailer_link[0])
+                        else:
+                            st.info("Trailer not available (API key missing)")
 
 run_recommender()
